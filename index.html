@@ -2588,7 +2588,7 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
    when the file changes. It is unrelated to the database's own VERSION,
    which governs schema upgrades and must not be moved for a cosmetic
    change. */
-const APP_VERSION = '1.65';
+const APP_VERSION = '1.66';
 
 /* Nothing is imported at the top any more. The Firebase libraries are
    several hundred kilobytes and, loaded this way, the browser must fetch
@@ -3132,9 +3132,23 @@ function sanitizeInline(html){
       if(href) out.push('</a>');
     });
   })(box, false);
-  return out.join('').replace(/\u00a0/g, ' ').replace(/[ \t\r\n]+/g, ' ')
+  /* A non-breaking space is a character somebody typed, not spacing to
+     be tidied away. Pressing the space bar twice in a row leaves one —
+     it is how a browser keeps the second space — and it is the only
+     kind HTML will not swallow, so it is also the only way to put a
+     deliberate gap in a line or to leave a paragraph standing empty as
+     a space between two others. It used to be turned into an ordinary
+     space on the way out and then collapsed with the rest, so every
+     one of those disappeared on the published page.
+
+     Ordinary whitespace still collapses: the tabs and newlines that
+     arrive inside pasted markup are formatting, not writing. */
+  return out.join('').replace(/[ \t\r\n]+/g, ' ')
     .replace(/<em><\/em>|<strong><\/strong>|<span class="upright"><\/span>|<a [^>]*><\/a>/g, '')
-    .split(ASIS_OPEN + ASIS_SHUT).join('').trim();
+    .split(ASIS_OPEN + ASIS_SHUT).join('')
+    /* trimming the ordinary kind only — String.trim() counts a
+       non-breaking space as whitespace and would take it with the rest */
+    .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
 }
 
 /* The web, an email, or a place in the reader. Anything else is dropped. */
