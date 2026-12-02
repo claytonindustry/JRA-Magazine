@@ -2588,7 +2588,7 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
    when the file changes. It is unrelated to the database's own VERSION,
    which governs schema upgrades and must not be moved for a cosmetic
    change. */
-const APP_VERSION = '1.64';
+const APP_VERSION = '1.65';
 
 /* Nothing is imported at the top any more. The Firebase libraries are
    several hundred kilobytes and, loaded this way, the browser must fetch
@@ -10562,14 +10562,82 @@ function onKey(e, b, ed){
   }
 }
 
-/* Text copied out of a PDF or a web page arrives broken at every line.
-   Blank lines mark paragraphs; single line ends are joined, and a word
-   hyphenated across a line end is put back together. */
+/* ---------- where one paragraph ends and the next begins ----------
+
+   A single line end means opposite things depending on where the text
+   came from. A PDF breaks at every line it drew and leaves no blank
+   line between paragraphs, so joining is right in the middle of a
+   paragraph and wrong at the end of one. A page-layout program breaks
+   once per real paragraph, so joining is always wrong. Both used to
+   arrive as one blob, because only a blank line ever ended a paragraph
+   here.
+
+   Which it is can be measured. Prose wrapped by a machine fills nearly
+   every line to the same width; text broken a paragraph at a time does
+   not. So: if most lines reach near the longest, treat them as wrapped
+   and judge where the paragraphs end; otherwise take each line as it
+   comes.
+
+   Within wrapped prose a paragraph ends where its last line falls
+   short of the measure, or where a line ends a sentence. Neither alone
+   is enough — justified text runs anywhere from four-fifths of the
+   measure to all of it, so "short" has to mean clearly short. Three
+   quarters, measured against a real magazine page, drew every line
+   correctly and nothing wrongly. */
+const PAGE_FURNITURE =
+  /^(page\s+)?\d{1,4}$|^(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}$/i;
+
+/* what the words are, with any markup discounted, since it is the
+   words that were wrapped to the measure and not the tags */
+const seenLength = (s) => String(s).replace(/<[^>]*>/g, '').trim().length;
+
+/* a word broken across a line end is put back together */
+const stitch = (a, b) =>
+  /[\p{Ll}\p{Lu}][\u2010\u2011-]$/u.test(a) && /^\p{Ll}/u.test(b)
+    ? a.slice(0, -1) + b : a + ' ' + b;
+
+function groupLines(lines){
+  const kept = lines.map(l => String(l).trim()).filter(Boolean);
+  /* Two is enough to measure. Refusing to judge anything shorter than
+     four turned a three-line excerpt from a PDF into three paragraphs,
+     which is worse than the blob it replaced. */
+  if(kept.length < 2) return kept;
+  const longest = Math.max(...kept.map(seenLength));
+  if(!longest) return kept;
+  const filled = kept.filter(l => seenLength(l) >= longest * 0.85).length;
+  /* broken a paragraph at a time: take it at its word */
+  if(filled / kept.length < 0.5) return kept;
+
+  const out = [];
+  let buf = [];
+  const flush = () => { if(buf.length){ out.push(buf.reduce(stitch)); buf = []; } };
+  kept.forEach(l => {
+    /* a running head or a page number belongs to the page, not to the
+       paragraph it happens to interrupt */
+    if(PAGE_FURNITURE.test(l.replace(/<[^>]*>/g, '').trim())){ flush(); out.push(l); return; }
+    buf.push(l);
+    const bare = l.replace(/<[^>]*>/g, '').trim();
+    /* a hyphen at a line end is the first half of a word: whatever
+       else is true, the paragraph has not finished */
+    if(/[\u2010\u2011-]$/.test(bare)) return;
+    const endsSentence = /[.!?][\u201d\u2019"']?$/.test(bare);
+    if(endsSentence || seenLength(l) < longest * 0.75) flush();
+  });
+  flush();
+  return out;
+}
+
 function linesToParagraphs(text){
-  const join = (chunk) => chunk
-    .replace(/([\p{Ll}\p{Lu}])[‐-]\s*\n\s*(\p{Ll})/gu, '$1$2')
-    .replace(/\s*\n\s*/g, ' ').replace(/[ \t]+/g, ' ').trim();
-  return text.replace(/\r/g, '').split(/\n[ \t]*\n+/).map(join).filter(Boolean);
+  /* the separators a word processor may use in place of a line end */
+  const raw = String(text || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u2029/g, '\n\n')
+    .replace(/\u2028/g, '\n');
+  /* a blank line has always meant what it says */
+  return raw.split(/\n[ \t]*\n+/)
+    .flatMap(chunk => groupLines(chunk.split('\n')))
+    .map(p => p.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean);
 }
 function pasteParagraphs(e){
   const html = e.clipboardData.getData('text/html');
@@ -10577,18 +10645,40 @@ function pasteParagraphs(e){
     const box = document.createElement('div');
     box.innerHTML = html.replace(/<!--[\s\S]*?-->/g, '');
     box.querySelectorAll('script,style,figure,img,table').forEach(n => n.remove());
+    /* Some programs hand over one paragraph per element; others hand
+       over a single one with a <br> at every line. sanitizeInline turns
+       a <br> into a space, so that second kind used to arrive as one
+       paragraph with its breaks quietly rubbed out — and this is the
+       shape a page-layout program tends to give. The breaks are read
+       here, before any of that: two or more in a row end a paragraph,
+       one ends a line, and the lines are judged the way a PDF's are. */
+    const BR2 = /(?:\s*<br\s*\/?>\s*){2,}/i, BR1 = /\s*<br\s*\/?>\s*/i;
+    let nodes = [...box.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote')];
+    /* nothing but divs — which is structure too, and was being thrown
+       away in favour of guessing from the plain text */
+    if(!nodes.length) nodes = [...box.querySelectorAll('div')];
     const out = [];
-    box.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote').forEach(n => {
-      if(n.querySelector('p,li,blockquote')) return;
-      const s = sanitizeInline(n.innerHTML);
-      if(s) out.push(s);
+    nodes.forEach(n => {
+      if(n.querySelector('p,li,blockquote,div')) return;
+      n.innerHTML.split(BR2).forEach(part => {
+        const lines = part.split(BR1).map(x => sanitizeInline(x).trim()).filter(Boolean);
+        groupLines(lines).forEach(g => { if(g) out.push(g); });
+      });
     });
-    if(out.length) return { paras: out, perLine: null };
+    if(out.length){
+      const lines = [];
+      nodes.forEach(n => { if(!n.querySelector('p,li,blockquote,div'))
+        n.innerHTML.split(BR1).forEach(x => { const t = sanitizeInline(x).trim(); if(t) lines.push(t); }); });
+      return { paras: out, perLine: lines.length > out.length ? lines : null };
+    }
   }
-  const text = (e.clipboardData.getData('text/plain') || '').replace(/\r/g, '');
+  const text = (e.clipboardData.getData('text/plain') || '').replace(/\r\n?/g, '\n');
   const paras = linesToParagraphs(text);
   const lines = text.split('\n').map(l => escapeHtml(l.trim())).filter(Boolean);
-  return { paras, perLine: lines.length > paras.length ? lines : null };
+  return { paras, perLine: lines.length > paras.length ? lines : null,
+           /* the other reading, for when the lines were taken one at a
+              time and should not have been */
+           asOne: paras.length > 1 ? lines.reduce(stitch, '').trim() : null };
 }
 function onPaste(e, b, ed){
   const files = e.clipboardData && e.clipboardData.files;
@@ -10596,18 +10686,25 @@ function onPaste(e, b, ed){
     e.preventDefault(); addPhotos(files, b); return;
   }
   e.preventDefault();
-  const { paras, perLine } = pasteParagraphs(e);
+  const { paras, perLine, asOne } = pasteParagraphs(e);
   if(!paras.length) return;
   const made = insertParagraphs(b, ed, paras);
-  if(perLine && paras.length < perLine.length){
-    toast(`Pasted as ${paras.length} paragraph${paras.length === 1 ? '' : 's'}.`,
-      'Split at every line instead', () => {
-        const doc = curDoc();
-        const at = doc.blocks.indexOf(made[0]);
-        doc.blocks.splice(at, made.length, ...perLine.map(t => ({ id: uid('b'), t:'p', html:t })));
-        renderBlocks(); saveDoc({ fast:true });
-      });
-  }
+  const swap = (to) => {
+    const doc = curDoc();
+    const at = doc.blocks.indexOf(made[0]);
+    doc.blocks.splice(at, made.length, ...to.map(t => ({ id: uid('b'), t:'p', html:t })));
+    renderBlocks(); saveDoc({ fast:true });
+  };
+  const said = `Pasted as ${paras.length} paragraph${paras.length === 1 ? '' : 's'}.`;
+  /* Where it ends a paragraph is a judgement, and a judgement can be
+     wrong either way round, so whichever reading was not taken is one
+     press away rather than something to undo by hand. */
+  if(paras.length === 1 && perLine && perLine.length > 1)
+    toast(said, 'Split at every line instead', () => swap(perLine));
+  else if(paras.length > 1 && asOne)
+    toast(said, 'Join it into one instead', () => swap([asOne]));
+  else if(perLine && paras.length < perLine.length)
+    toast(said, 'Split at every line instead', () => swap(perLine));
 }
 function insertParagraphs(b, ed, paras){
   undoLabel(paras.length > 1 ? 'pasting' : 'the paste');
