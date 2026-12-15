@@ -40,8 +40,11 @@ const { open } = require('./lib.js');
   say('two plain spaces still collapse', r.plainDouble, 'one·two');
   say('pasted tabs and newlines still collapse', r.pastedTabs, 'one·two');
   say('a space block reaches the page', r.gapBlock, 3);
-  say('an empty block does not', r.emptyBlock, 2);
-  say('nor one holding an ordinary space', r.spaceBlock, 2);
+  /* An empty block used to be dropped, so that an accident could not
+     become a space. Making one is the plainest way to ask for a space
+     between two pieces of writing, so now it is one. */
+  say('an empty block does too, as a gap', r.emptyBlock, 3);
+  say('and one holding only a space', r.spaceBlock, 3);
 
   /* and it is a gap a reader can see, not just a block in the data */
   const px = await pg.evaluate(async () => {

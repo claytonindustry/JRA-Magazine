@@ -542,6 +542,9 @@ body{background:var(--paper)}
 #reader .body>*{grid-column:text-start/text-end;min-width:0;margin-block:0}
 #reader .body>figure.wide{grid-column:text-start/media-end}
 #reader .body p{margin:0;overflow-wrap:break-word;font-size:calc(1em * var(--tz,1))}
+/* A paragraph with nothing in it has no line to give it height, so it
+   is given one: this is a space the writer asked for. */
+#reader .body p.gap{height:1em}
 /* A heading belongs to what follows it, so the extra space goes above.
    Measured in its own size, so a subheading takes a little less than a
    heading, which is right. */
@@ -1984,6 +1987,9 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
 .mag .col{display:flow-root;overflow:hidden;flex:none;position:relative}
 .mag p{margin:0}
 .mag .mp{font-size:calc(1em * var(--tz,1));line-height:calc(var(--lh) * var(--tz,1));text-indent:1.15em;text-align:justify;hyphens:auto;-webkit-hyphens:auto;hyphenate-limit-chars:6 3 3}
+/* the same space on the printed page, where an empty paragraph has
+   no line of its own either */
+.mag .mp.gap{height:calc(var(--lh) * 1em);text-indent:0}
 .mag .mp.first,.mag .mp.cont,.mag .mq.cont{text-indent:0}
 .mag .al-center{text-align:center}
 .mag .al-right{text-align:right}
@@ -2588,7 +2594,7 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
    when the file changes. It is unrelated to the database's own VERSION,
    which governs schema upgrades and must not be moved for a cosmetic
    change. */
-const APP_VERSION = '1.67';
+const APP_VERSION = '1.68';
 
 /* Nothing is imported at the top any more. The Firebase libraries are
    several hundred kilobytes and, loaded this way, the browser must fetch
@@ -3871,7 +3877,12 @@ function blocksHtml(doc, fallbackBase){
   if(standHtml) out.push(`<p class="standfirst${standCls ? ' ' + standCls : ''}">${standHtml}</p>`);
   for(const b of bodyBlocks(doc)){
     const al = alignAttr(b);
-    if(b.t === 'p'){ const s = sanitizeInline(b.html); if(s) out.push(`<p${al}>${s}</p>`); }
+    /* An empty paragraph is the plainest way to ask for a space
+       between two pieces of writing, so it is one: it goes out as a
+       paragraph of its own with nothing in it, marked so that reading
+       the page back knows it was meant rather than left behind. */
+    if(b.t === 'p'){ const s = sanitizeInline(b.html);
+                     out.push(s ? `<p${al}>${s}</p>` : '<p class="gap"></p>'); }
     else if(b.t === 'h2'){ const s = plainText(b.html); if(s) out.push(`<h2${al}>${escapeHtml(s)}</h2>`); }
     else if(b.t === 'h3'){ const s = plainText(b.html); if(s) out.push(`<h3${al}>${escapeHtml(s)}</h3>`); }
     else if(b.t === 'quote'){ const s = sanitizeInline(b.html); if(s) out.push(`<blockquote${al}><p>${s}</p></blockquote>`); }
@@ -3903,7 +3914,12 @@ function blocksFromHtml(html, base){
     const zz = Object.assign(sz ? { tsize: sz } : {}, ff ? { face: ff } : {});
     if(tag === 'p'){
       const s = sanitizeInline(n.innerHTML);
-      if(!s) return;
+      if(!s){
+        /* a gap we wrote, kept; an empty paragraph from somebody
+           else's markup, dropped as it always was */
+        if(n.classList.contains('gap')) blocks.push({ id: uid('b'), t:'p', html:'' });
+        return;
+      }
       if(n.classList.contains('standfirst')) standfirst = s;
       else blocks.push({ id: uid('b'), t: 'p', html: s, align: al, webOnly: web, ...zz });
     }else if(tag === 'h1' || tag === 'h2'){
@@ -12452,8 +12468,9 @@ function fitFigure(el, maxH, lh){
 function blockEl(b, m, G){
   let el;
   if(b.t === 'p'){
-    el = document.createElement('p'); el.className = 'mp';
-    el.innerHTML = sanitizeInline(b.html);
+    const words = sanitizeInline(b.html);
+    el = document.createElement('p'); el.className = words ? 'mp' : 'mp gap';
+    el.innerHTML = words;
   }else if(b.t === 'h2' || b.t === 'h3'){
     el = document.createElement(b.t); el.className = 'm' + b.t;
     el.textContent = plainText(b.html);
@@ -14665,6 +14682,22 @@ function wire(){
     if(Shot.open) return;
     if(State.mode === 'edit'){
       if(e.key === 'Escape' && selected) select(null);
+      /* Enter in a photograph or a film makes a paragraph under it.
+         Those blocks have no words to put a cursor in, so pressing a
+         row is what marks it; pressing Enter there did nothing at all,
+         when it plainly means "something goes here next". Only when
+         nothing else wants the key: not in a box being typed in, not
+         on a button, and not with a window standing in front. */
+      if(e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing
+         && !document.querySelector('dialog[open]')
+         && !(e.target.closest && e.target.closest('[contenteditable=""], [contenteditable="true"], input, textarea, select, button, a'))){
+        const at = insertPoint();
+        if(at && (at.t === 'fig' || at.t === 'video')){
+          e.preventDefault();
+          addBlockHere({ t:'p', html:'' }, true);
+          return;
+        }
+      }
       if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'){ e.preventDefault(); addLink(); }
       /* Taken from the browser, which keeps its own account of the words
          inside one block and knows nothing of the blocks themselves. Two
