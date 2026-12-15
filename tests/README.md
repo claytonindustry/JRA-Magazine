@@ -32,6 +32,10 @@ than silently testing a page that was never changed.
 | `magsettings` | page design folds in the magazine's window |
 | `gallerysize` | a tile asks for a file the size it is drawn |
 | `spaces` | a space somebody typed reaches the page |
+| `capwords` | captions, credits and gallery lines carry markup, marks and a size |
+| `capfields` | every box where words are written has the marks above it |
+| `linebreak` | Shift+Enter, typed for real, and still there after a redraw |
+| `blocks` | an empty block is a space; Enter in a photograph makes a paragraph |
 
 `pdf-sample.txt` is a real column of the magazine, copied out of the
 PDF exactly as a reader's PDF viewer hands it over. It is the thing the

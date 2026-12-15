@@ -542,6 +542,9 @@ body{background:var(--paper)}
 #reader .body>*{grid-column:text-start/text-end;min-width:0;margin-block:0}
 #reader .body>figure.wide{grid-column:text-start/media-end}
 #reader .body p{margin:0;overflow-wrap:break-word;font-size:calc(1em * var(--tz,1))}
+/* A paragraph with nothing in it has no line to give it height, so it
+   is given one: this is a space the writer asked for. */
+#reader .body p.gap{height:1em}
 /* A heading belongs to what follows it, so the extra space goes above.
    Measured in its own size, so a subheading takes a little less than a
    heading, which is right. */
@@ -700,7 +703,7 @@ body{background:var(--paper)}
 }
 #reader .body figure.video iframe{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:2px}
 #reader .body figure.video figcaption .credit::before{content:"\2014 "}
-#reader .body figcaption{font-family:var(--sans);font-size:.78rem;color:var(--brine);margin-top:.6rem;line-height:1.45}
+#reader .body figcaption{font-family:var(--sans);font-size:calc(.78rem * var(--tz,1));color:var(--brine);margin-top:.6rem;line-height:1.45}
 #reader .body .al-center{text-align:center}
 #reader .body .al-right{text-align:right}
 #reader .body iframe{max-width:100%;border:0;aspect-ratio:16/9;height:auto;width:100%}
@@ -1984,6 +1987,9 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
 .mag .col{display:flow-root;overflow:hidden;flex:none;position:relative}
 .mag p{margin:0}
 .mag .mp{font-size:calc(1em * var(--tz,1));line-height:calc(var(--lh) * var(--tz,1));text-indent:1.15em;text-align:justify;hyphens:auto;-webkit-hyphens:auto;hyphenate-limit-chars:6 3 3}
+/* the same space on the printed page, where an empty paragraph has
+   no line of its own either */
+.mag .mp.gap{height:calc(var(--lh) * 1em);text-indent:0}
 .mag .mp.first,.mag .mp.cont,.mag .mq.cont{text-indent:0}
 .mag .al-center{text-align:center}
 .mag .al-right{text-align:right}
@@ -2016,7 +2022,7 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
    it pushed to where the crop begins */
 .mag figure.mf .mcrop{position:relative;overflow:hidden;background:#e8e6e0}
 .mag figure.mf .mcrop img{position:absolute;width:auto;object-fit:fill}
-.mag figure.mf figcaption{font-size:.85em;line-height:1.25em;font-style:italic;margin-top:4px;color:#2b333a;text-align:left;hyphens:manual}
+.mag figure.mf figcaption{font-size:calc(.85em * var(--tz,1));line-height:1.25em;font-style:italic;margin-top:4px;color:#2b333a;text-align:left;hyphens:manual}
 /* a video on paper: the still, and where to watch it */
 .mag figure.mvid img{border:1px solid #c9d0d6}
 .mag figure.mvid .vwhere{font-style:normal;color:#5b6770;white-space:nowrap}
@@ -2588,7 +2594,7 @@ dialog .hint{color:var(--e-muted);font-size:.8rem}
    when the file changes. It is unrelated to the database's own VERSION,
    which governs schema upgrades and must not be moved for a cosmetic
    change. */
-const APP_VERSION = '1.66';
+const APP_VERSION = '1.68';
 
 /* Nothing is imported at the top any more. The Firebase libraries are
    several hundred kilobytes and, loaded this way, the browser must fetch
@@ -3110,7 +3116,13 @@ function sanitizeInline(html){
          only the attribute, and both are written out again. */
       const asis = (tag === 'span' && n.classList.contains(ASIS)) ||
                    (n.getAttribute('translate') || '').toLowerCase() === 'no';
-      if(tag === 'br'){ out.push(' '); return; }
+      /* Shift+Enter puts one of these in, and it is a line break the
+         writer asked for: a verse, an address, a list of weights. It
+         used to become a space here, so the break never left the
+         editor. Pasted markup no longer reaches this with its breaks
+         intact — the paste reads them first and decides what is a
+         paragraph — so what arrives here was typed. */
+      if(tag === 'br'){ out.push('<br>'); return; }
       if(tag === 'script' || tag === 'style') return;
       const href = tag === 'a' ? safeHref(n.getAttribute('href')) : '';
       if(href) out.push(`<a href="${escapeHtml(href)}">`);
@@ -3168,6 +3180,11 @@ const outwardLinks = (html) =>
 function plainText(html){
   const box = document.createElement('div');
   box.innerHTML = String(html || '');
+  /* A line break is a space between words to anything reading the
+     words rather than drawing them — counting them, indexing them,
+     describing a picture to somebody who cannot see it. Without this
+     a line break welds the words either side of it into one. */
+  box.querySelectorAll('br').forEach(n => n.replaceWith(' '));
   return (box.textContent || '').replace(/\s+/g, ' ').trim();
 }
 const wordCount = (html) => {
@@ -3597,7 +3614,10 @@ function figureHtml(b, fallbackBase){
   const cap = [];
   const shown = capHtml(b);
   if(shown) cap.push(shown);
-  if(b.credit && capShown(b)) cap.push(`<span class="credit">Photo: ${escapeHtml(b.credit)}</span>`);
+  /* The credit holds marked-up words — a boat's name in italic, a name
+     left as written — so it goes out as it was written rather than
+     being escaped into characters. It is sanitised on the way in. */
+  if(b.credit && capShown(b)) cap.push(`<span class="credit">Photo: ${sanitizeInline(b.credit)}</span>`);
   /* the words still describe the picture for anyone who cannot see it,
      whether or not they are printed under it */
   const alt = escapeHtml(plainText(b.caption || '') || galCapOf(b));
@@ -3637,7 +3657,7 @@ function figureHtml(b, fallbackBase){
       ? `<span class="${rotClass(b)}" data-rot="${rotOf(b)}" style="${rotStyle(b, f)}">${img}</span>`
       : img;
   return `<figure${cls.length ? ` class="${cls.join(' ')}"` : ''}>${inner}` +
-    (cap.length ? `<figcaption>${cap.join(' ')}</figcaption>` : '') + `</figure>`;
+    (cap.length ? `<figcaption${capSizeClass(b)}>${cap.join(' ')}</figcaption>` : '') + `</figure>`;
 }
 
 /* =====================================================================
@@ -3690,7 +3710,7 @@ function videoHtml(b){
   const host = videoHost(b);
   const cap = [];
   if(b.caption) cap.push(sanitizeInline(b.caption));
-  if(b.credit) cap.push(`<span class="credit">${escapeHtml(b.credit)}</span>`);
+  if(b.credit) cap.push(`<span class="credit">${sanitizeInline(b.credit)}</span>`);
   const poster = videoPoster(b);
   const label = plainText(b.caption || '') || host.label + ' video';
   return `<figure class="video${b.size === 'span' ? ' wide' : ''}"` +
@@ -3702,7 +3722,7 @@ function videoHtml(b){
       `<span class="vmark" aria-hidden="true"></span>` +
       `<span class="vhost">${escapeHtml(host.label)}</span>` +
     `</button>` +
-    (cap.length ? `<figcaption>${cap.join(' ')}</figcaption>` : '') +
+    (cap.length ? `<figcaption${capSizeClass(b)}>${cap.join(' ')}</figcaption>` : '') +
     `</figure>`;
 }
 
@@ -3825,6 +3845,11 @@ const tsizeClass = (b) => tsizeOf(b) === 'm' ? '' : 'sz-' + tsizeOf(b);
 /* read back off markup, so an issue edited again keeps its sizes */
 const tsizeFromEl = (n) =>
   TSIZES.find(k => k !== 'm' && n.classList.contains('sz-' + k)) || null;
+/* A caption carries its own size, apart from the paragraph sizes: the
+   words under a photograph are their own kind of writing and are often
+   wanted smaller or larger than the prose around them. */
+const capSizeOf = (b) => TSIZES.includes(b && b.capSize) ? b.capSize : 'm';
+const capSizeClass = (b) => capSizeOf(b) === 'm' ? '' : ' class="sz-' + capSizeOf(b) + '"';
 
 function blockClass(b){
   const cls = [];
@@ -3852,7 +3877,12 @@ function blocksHtml(doc, fallbackBase){
   if(standHtml) out.push(`<p class="standfirst${standCls ? ' ' + standCls : ''}">${standHtml}</p>`);
   for(const b of bodyBlocks(doc)){
     const al = alignAttr(b);
-    if(b.t === 'p'){ const s = sanitizeInline(b.html); if(s) out.push(`<p${al}>${s}</p>`); }
+    /* An empty paragraph is the plainest way to ask for a space
+       between two pieces of writing, so it is one: it goes out as a
+       paragraph of its own with nothing in it, marked so that reading
+       the page back knows it was meant rather than left behind. */
+    if(b.t === 'p'){ const s = sanitizeInline(b.html);
+                     out.push(s ? `<p${al}>${s}</p>` : '<p class="gap"></p>'); }
     else if(b.t === 'h2'){ const s = plainText(b.html); if(s) out.push(`<h2${al}>${escapeHtml(s)}</h2>`); }
     else if(b.t === 'h3'){ const s = plainText(b.html); if(s) out.push(`<h3${al}>${escapeHtml(s)}</h3>`); }
     else if(b.t === 'quote'){ const s = sanitizeInline(b.html); if(s) out.push(`<blockquote${al}><p>${s}</p></blockquote>`); }
@@ -3884,7 +3914,12 @@ function blocksFromHtml(html, base){
     const zz = Object.assign(sz ? { tsize: sz } : {}, ff ? { face: ff } : {});
     if(tag === 'p'){
       const s = sanitizeInline(n.innerHTML);
-      if(!s) return;
+      if(!s){
+        /* a gap we wrote, kept; an empty paragraph from somebody
+           else's markup, dropped as it always was */
+        if(n.classList.contains('gap')) blocks.push({ id: uid('b'), t:'p', html:'' });
+        return;
+      }
       if(n.classList.contains('standfirst')) standfirst = s;
       else blocks.push({ id: uid('b'), t: 'p', html: s, align: al, webOnly: web, ...zz });
     }else if(tag === 'h1' || tag === 'h2'){
@@ -3909,7 +3944,8 @@ function blocksFromHtml(html, base){
         size: n.classList.contains('wide') ? 'span' : 'col',
         print: n.dataset.print === 'skip' ? 'skip' : 'poster',
         caption: cap ? sanitizeInline(cap.innerHTML) : '',
-        credit: credit ? plainText(credit.innerHTML) : ''
+        credit: credit ? sanitizeInline(credit.innerHTML) : '',
+        ...(cap && tsizeFromEl(cap) ? { capSize: tsizeFromEl(cap) } : {})
       });
     }else if(tag === 'figure'){
       const im = n.querySelector('img');
@@ -3920,7 +3956,7 @@ function blocksFromHtml(html, base){
          re-editing a published issue glues "Photo: Jane Roe" onto the
          end of the words and loses the credit as a field. */
       const cr = cap && cap.querySelector('.credit');
-      const crText = cr ? plainText(cr.innerHTML).replace(/^\s*Photo:\s*/i, '') : '';
+      const crText = cr ? sanitizeInline(cr.innerHTML).replace(/^\s*Photo:\s*/i, '') : '';
       if(cr) cr.remove();
       blocks.push({
         id: uid('b'), t: 'fig',
@@ -3950,7 +3986,8 @@ function blocksFromHtml(html, base){
              : n.classList.contains('al-left')   || n.classList.contains('alignleft')   ? 'left'
              : undefined,
         shape: 'auto',
-        caption: cap ? sanitizeInline(cap.innerHTML) : '', credit: crText, webOnly: web
+        caption: cap ? sanitizeInline(cap.innerHTML) : '', credit: crText, webOnly: web,
+        ...(cap && tsizeFromEl(cap) ? { capSize: tsizeFromEl(cap) } : {})
       });
     }
   });
@@ -5512,8 +5549,11 @@ function highlight(root, spec){
    The gallery
    ===================================================================== */
 const GAL_PAGE = 60;
+/* what a search looks through: the words, never the markup around
+   them, or <em> would be a word somebody could search for */
 const galleryText = (p) =>
-  [p.cap, p.alt, p.title, p.author, p.num ? 'issue ' + p.num : '', p.date]
+  [plainText(p.cap || ''), p.alt, p.title, p.author,
+   p.num ? 'issue ' + p.num : '', p.date]
     .filter(Boolean).join(' ').toLowerCase();
 
 async function renderGallery(params, token){
@@ -5579,18 +5619,22 @@ async function renderGallery(params, token){
          something else, in a different voice, and a tile with no line
          of its own is better left to speak for itself. */
       const shape = (p.w && p.h) ? ` style="--shape:${p.w}/${p.h}"` : '';
+      /* The line can hold marked-up words — a boat's name in italic,
+         a name left as written — so it is drawn as written under the
+         picture and read as plain words where only words will do. */
       const cap = p.cap || '';
+      const capWords = plainText(cap);
       const href = p.num && p.article ? `#/${esc(p.num)}/${esc(p.article)}` : '#/gallery';
       return `<li><a class="shot" href="${href}"
-                     title="${esc(cap || S().seePhoto)}"
-                     aria-label="${esc(cap || p.alt || S().seePhoto)}">
+                     title="${esc(capWords || S().seePhoto)}"
+                     aria-label="${esc(capWords || p.alt || S().seePhoto)}">
         <figure>
           <span class="frame"${shape}>
             <img data-src="${esc(p.src)}"${p.sizes ? ` data-sizes="${esc(p.sizes)}"` : ''}
                  data-base="${esc(typeof p.base === 'string' ? p.base : mediaBase(p.num))}"
                  alt="${esc(p.alt || '')}" loading="lazy" decoding="async">
           </span>
-          ${cap ? `<figcaption class="gal-cap">${esc(cap)}</figcaption>` : ''}
+          ${cap ? `<figcaption class="gal-cap">${sanitizeInline(cap)}</figcaption>` : ''}
         </figure>
       </a></li>`;
     }).join('')}</ul>`;
@@ -9324,8 +9368,32 @@ function asIsButton(){
   btn.onclick = toggleAsIs;
   return btn;
 }
+/* ---------- a line of words that can be marked up ----------
+   A credit and the gallery's own line were plain <input>s, which hold
+   nothing but characters: a boat's name in a credit could not be set
+   in italic and could not be left as written, and anything that was
+   marked lost its mark the moment the box was typed in. They are the
+   same kind of box as a caption now — one line deep, because neither
+   is a paragraph, and with the same row of buttons above it. */
+function wordsBox(label, value, onChange){
+  const ed = h('div', { class:'ed ed-cap', contenteditable:'true', spellcheck:'true',
+    'aria-label': label, role:'textbox' });
+  ed.innerHTML = value || '';
+  ed.oninput = () => onChange(sanitizeInline(ed.innerHTML));
+  /* one line: Enter would make a second, and there is no second line
+     of a credit */
+  ed.addEventListener('keydown', e => { if(e.key === 'Enter') e.preventDefault(); });
+  ed.addEventListener('paste', e => {
+    e.preventDefault();
+    document.execCommand('insertText', false,
+      (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' '));
+  });
+  ['keyup', 'mouseup', 'focus'].forEach(ev => ed.addEventListener(ev, () => markAsIs()));
+  return ed;
+}
+
 /* Italic, bold and the mark, for a caption written inside a dialog. */
-function capMarks(){
+function capMarks(b, after){
   const row = h('div', { class:'capmarks' });
   [['italic', '<i>I</i>', 'Italic (Ctrl+I) — boat names'],
    ['bold', '<b>B</b>', 'Bold (Ctrl+B)']].forEach(pair => {
@@ -9336,6 +9404,28 @@ function capMarks(){
     row.append(b);
   });
   row.append(asIsButton());
+  /* Sizes, for a caption. Given a block to set it on, because the row
+     is also used above a credit and above the gallery's own line, and
+     neither of those is sized apart from the caption it belongs to. */
+  if(b){
+    const sizes = h('div', { class:'tsizes', role:'group', 'aria-label':'Caption size' });
+    const draw = () => [...sizes.children].forEach(x =>
+      x.setAttribute('aria-pressed', String(x.dataset.tz === capSizeOf(b))));
+    TSIZES.forEach(k => {
+      const x = h('button', { class:'btn small', text: TSIZE_LABEL[k],
+        type:'button', title: k === 'm' ? 'The size it would be' : 'Caption size ' + TSIZE_LABEL[k] });
+      x.dataset.tz = k;
+      x.onmousedown = e => e.preventDefault();
+      x.onclick = () => {
+        if(k === 'm') delete b.capSize; else b.capSize = k;
+        draw();
+        if(after) after();
+      };
+      sizes.append(x);
+    });
+    draw();
+    row.append(sizes);
+  }
   return row;
 }
 
@@ -9969,19 +10059,18 @@ function openPhotoInfo(p){
     body.append(h('div', { class:'caphead' },
       h('span', { class:'boxlab', text:'Caption' }),
       h('label', { class:'check tiny' }, showCap, ' Show it')));
-    body.append(capMarks());
+    body.append(capMarks(b, save));
     body.append(cap);
 
-    const credit = h('input', { value: b.credit || '', 'aria-label':'Photo credit' });
-    credit.oninput = () => { b.credit = credit.value; save(); };
     body.append(h('p', { class:'boxlab', text:'Photo credit' }));
-    body.append(credit);
+    body.append(capMarks());
+    body.append(wordsBox('Photo credit', b.credit, v => { b.credit = v; save(); }));
   }
 
   /* the gallery's own line, wherever the photograph lives */
   const have = galleryEntry(p.key);
-  const galVal = b ? plainText(b.galCap || '') : (have ? have.cap || '' : '');
-  const gal = h('input', { value: galVal, 'aria-label':'Gallery caption' });
+  const galVal = b ? (b.galCap || '') : (have ? have.cap || '' : '');
+  const gal = wordsBox('Gallery caption', galVal, v => galSaid(v));
   const note = h('p', { class:'hint' });
   const sayNote = () => {
     const inGal = photoIsFeatured(p);
@@ -9990,20 +10079,21 @@ function openPhotoInfo(p){
            : 'In the gallery, on its own — it is in no magazine.')
       : 'Write a line here and the photograph joins the gallery.';
   };
-  gal.oninput = () => {
+  function galSaid(v){
     if(b){
-      b.galCap = gal.value;
+      b.galCap = v;
       later('galinfo', () => { syncGalleryFor(b); sayNote(); }, 400);
       save();
     }else{
       later('galinfo', () => {
-        setInGallery(p, !!gal.value.trim(), gal.value);
+        setInGallery(p, !!plainText(v).trim(), v);
         sayNote();
         renderCurate();
       }, 400);
     }
-  };
+  }
   body.append(h('p', { class:'boxlab', text:'Gallery caption' }));
+  body.append(capMarks());
   body.append(gal);
   sayNote();
   body.append(note);
@@ -10357,17 +10447,21 @@ function figNode(b){
       title:'Untick to keep the words without printing them under the photograph' },
       showCap, ' Show it')));
   if(!capShown(b)) cap.classList.add('muted');
+  col.append(capMarks(b, () => { saveDoc(); relayout(); }));
   col.append(cap);
-  const credit = h('input', { 'aria-label':'Photo credit', value: b.credit || '' });
-  credit.oninput = () => { b.credit = credit.value; saveDoc(); };
   col.append(h('p', { class:'boxlab', text:'Photo credit' }));
-  col.append(credit);
+  col.append(capMarks());
+  col.append(wordsBox('Photo credit', b.credit, v => { b.credit = v; saveDoc(); }));
 
   /* The gallery's own caption. Writing one puts the photograph in the
      gallery; clearing it takes it out again. There is one gallery for
      the whole archive, so this works the same whether the piece is in a
      magazine or still in the pool. */
-  const gal = h('input', { 'aria-label':'Gallery caption', value: plainText(b.galCap || '') });
+  const gal = wordsBox('Gallery caption', b.galCap, v => {
+    b.galCap = v;
+    later('galcap-' + b.id, () => { syncGalleryFor(b); sayGal(); renderSide(); }, 400);
+    saveDoc();
+  });
   const galNote = h('p', { class:'hint gal-note' });
   const sayGal = () => {
     const doc = docOfBlock(b.id);
@@ -10376,12 +10470,8 @@ function figNode(b){
       ? (m ? 'In the gallery, from issue ' + (m.num || '—') + '.' : 'In the gallery.')
       : 'Write a line here and the photograph joins the gallery.';
   };
-  gal.oninput = () => {
-    b.galCap = gal.value;
-    later('galcap-' + b.id, () => { syncGalleryFor(b); sayGal(); renderSide(); }, 400);
-    saveDoc();
-  };
   col.append(h('p', { class:'boxlab', text:'Gallery caption' }));
+  col.append(capMarks());
   col.append(gal);
   sayGal();
   col.append(galNote);
@@ -10432,11 +10522,12 @@ function videoNode(b){
   cap.oninput = () => { b.caption = sanitizeInline(cap.innerHTML); saveDoc(); };
   cap.addEventListener('keydown', e => { if(e.key === 'Enter') e.preventDefault(); });
   col.append(h('p', { class:'boxlab', text:'Caption' }));
+  col.append(capMarks(b, () => saveDoc()));
   col.append(cap);
 
   col.append(h('p', { class:'boxlab', text:'Credit' }));
-  const credit = h('input', { 'aria-label':'Credit', value: b.credit || '' });
-  credit.oninput = () => { b.credit = credit.value; saveDoc(); };
+  col.append(capMarks());
+  const credit = wordsBox('Credit', b.credit, v => { b.credit = v; saveDoc(); });
   col.append(credit);
 
   col.append(h('p', { class:'boxlab', text:'Address of the video' }));
@@ -10974,7 +11065,7 @@ function candidateOfArchive(p){
             w: p.f.w || 0, h: p.f.h || 0 },
     p.f,
     { caption: (p.b && p.b.caption) || '',
-      credit: (p.b && p.b.credit) || '',
+      credit: (p.b && p.b.credit) || '',   /* kept as written, for the box that edits it */
       name: (rec && rec.name) || String(p.f.src || '').split('/').pop() });
 }
 function candidateOfIcon(e){
@@ -11245,21 +11336,20 @@ function openPlaceSheet(cands, after){
     col.append(capMarks());
     col.append(cap);
 
-    const credit = h('input', { value: c.credit || '', 'aria-label':'Photo credit' });
-    credit.oninput = () => { c.credit = credit.value; };
     col.append(h('p', { class:'boxlab', text:'Photo credit' }));
-    col.append(credit);
+    col.append(capMarks());
+    col.append(wordsBox('Photo credit', c.credit, v => { c.credit = v; }));
 
     /* The line the gallery shows under it. Writing one puts the
        photograph in the gallery, here as everywhere else. */
-    const gal = h('input', { value: c.galCap || '', 'aria-label':'Gallery caption' });
     const tick = h('input', { type:'checkbox' });
     tick.onchange = () => { c.feature = tick.checked; };
-    gal.oninput = () => {
-      c.galCap = gal.value;
-      if(gal.value.trim() && !tick.checked){ tick.checked = true; c.feature = true; }
-    };
+    const gal = wordsBox('Gallery caption', c.galCap, v => {
+      c.galCap = v;
+      if(plainText(v).trim() && !tick.checked){ tick.checked = true; c.feature = true; }
+    });
     col.append(h('p', { class:'boxlab', text:'Gallery caption' }));
+    col.append(capMarks());
     col.append(gal);
     col.append(h('label', { class:'check' }, tick, ' In the gallery'));
 
@@ -11821,8 +11911,8 @@ const shownShots = () => shownList.map(p => ({
   /* the whole entry, so the full-size view can hand the file over too */
   of:   p,
   cap:  p.b ? plainText(p.b.caption || '')
-            : ((galleryEntry(p.key) || {}).cap || (p.rec && p.rec.name) || ''),
-  where: photoLabel(p) + (p.b && p.b.credit ? ' · ' + p.b.credit : ''),
+            : plainText((galleryEntry(p.key) || {}).cap || (p.rec && p.rec.name) || ''),
+  where: photoLabel(p) + (p.b && p.b.credit ? ' · ' + plainText(p.b.credit) : ''),
   href: p.b && p.a ? '#editor/' + tabOf(p.a) + '/' + p.a.id : '',
   hrefLabel: 'Open the article'
 }));
@@ -11930,7 +12020,7 @@ function photoCard(p, n){
       onclick: async () => { await deletePhoto(p); renderCurate(); } }, '🗑'));
 
   const where = photoLabel(p) +
-    (p.b && p.b.credit ? ' · ' + p.b.credit : '') +
+    (p.b && p.b.credit ? ' · ' + plainText(p.b.credit) : '') +
     (p.rec ? ` · ${p.rec.w}×${p.rec.h}` : '') +
     (p.rec && p.rec.base === LOCAL ? ' · not sent yet' : '');
 
@@ -12034,7 +12124,7 @@ function renderCurate(){
   const terms = q.split(/\s+/).filter(Boolean);
   const hay = (p) => [
     plainText((p.b && p.b.caption) || ''),
-    (p.b && p.b.credit) || '',
+    plainText((p.b && p.b.credit) || ''),
     (p.rec && p.rec.name) || String(p.f.src || '').split('/').pop(),
     (p.a && p.a.title) || '',
     (p.a && p.a.author) || '',
@@ -12304,7 +12394,7 @@ function figureEl(b, f, G, span){
   }
   let under = capHtml(b);
   if(b.credit && capShown(b))
-    under += (under ? ' ' : '') + `<span class="credit">Photo: ${escapeHtml(b.credit)}</span>`;
+    under += (under ? ' ' : '') + `<span class="credit">Photo: ${sanitizeInline(b.credit)}</span>`;
   if(under){
     const cap = document.createElement('figcaption');
     cap.innerHTML = under;
@@ -12378,8 +12468,9 @@ function fitFigure(el, maxH, lh){
 function blockEl(b, m, G){
   let el;
   if(b.t === 'p'){
-    el = document.createElement('p'); el.className = 'mp';
-    el.innerHTML = sanitizeInline(b.html);
+    const words = sanitizeInline(b.html);
+    el = document.createElement('p'); el.className = words ? 'mp' : 'mp gap';
+    el.innerHTML = words;
   }else if(b.t === 'h2' || b.t === 'h3'){
     el = document.createElement(b.t); el.className = 'm' + b.t;
     el.textContent = plainText(b.html);
@@ -14591,6 +14682,22 @@ function wire(){
     if(Shot.open) return;
     if(State.mode === 'edit'){
       if(e.key === 'Escape' && selected) select(null);
+      /* Enter in a photograph or a film makes a paragraph under it.
+         Those blocks have no words to put a cursor in, so pressing a
+         row is what marks it; pressing Enter there did nothing at all,
+         when it plainly means "something goes here next". Only when
+         nothing else wants the key: not in a box being typed in, not
+         on a button, and not with a window standing in front. */
+      if(e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing
+         && !document.querySelector('dialog[open]')
+         && !(e.target.closest && e.target.closest('[contenteditable=""], [contenteditable="true"], input, textarea, select, button, a'))){
+        const at = insertPoint();
+        if(at && (at.t === 'fig' || at.t === 'video')){
+          e.preventDefault();
+          addBlockHere({ t:'p', html:'' }, true);
+          return;
+        }
+      }
       if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'){ e.preventDefault(); addLink(); }
       /* Taken from the browser, which keeps its own account of the words
          inside one block and knows nothing of the blocks themselves. Two

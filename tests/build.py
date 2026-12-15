@@ -85,6 +85,7 @@ window.__t = {
   doPublish, unpublishMagazine, publishGallery,
   linesToParagraphs, groupLines, pasteParagraphs,
   openMagSettings, openMagTranslations, workAccount, webCards,
+  openPhotoInfo, figNode, videoNode, wordsBox, capMarks, toggleAsIs, archivePhotos,
   curMag, curArt, curDoc, saveDoc, saveMagazine, renderWork, renderBlocks,
   SPANE_LABEL, SPANES, MEDIA_HOST, LOCAL, APP_VERSION, tongues, artStamp,
   hostOf, peopleKey, isOwner, mayPublish
